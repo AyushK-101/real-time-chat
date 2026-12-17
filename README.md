@@ -2,7 +2,7 @@
 
 A full-stack messaging application built with React, Node.js, Express, MongoDB and WebSockets. Users can exchange private messages and file attachments in real time, view online contacts and access persistent conversation history.
 
-**[Live demo](https://chic-flan-5f1b0e.netlify.app/)** — currently hosted on the earlier deployment of the application.
+**[Live demo](https://chic-flan-5f1b0e.netlify.app/)** — currently hosted.
 
 ## Features
 
