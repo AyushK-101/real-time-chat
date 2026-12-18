@@ -21,13 +21,25 @@ const jwtSecret = process.env.JWT_SECRET;
 const bcryptSalt = bcrypt.genSaltSync(10);
 
 const app = express();
+const frontendDirectory = path.join(__dirname, '..', 'frontend', 'dist');
+const jwtCookieOptions = {
+  httpOnly: true,
+  secure: true,
+  sameSite: process.env.CLIENT_URL ? 'none' : 'lax',
+};
 const uploadsDirectory = path.join(__dirname, 'uploads');
-app.use('/uploads', express.static(uploadsDirectory));
+// User-supplied files must download rather than execute on the chat app's origin.
+app.use('/uploads', express.static(uploadsDirectory, {
+  setHeaders: (res) => {
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  },
+}));
 app.use(express.json());
 app.use(cookieParser());
 app.use(cors({
   credentials: true,
-  origin: process.env.CLIENT_URL,
+  origin: process.env.CLIENT_URL || false,
 }));
 
 async function getUserDataFromRequest(req) {
@@ -35,7 +47,7 @@ async function getUserDataFromRequest(req) {
     const token = req.cookies?.token;
     if (token) {
       jwt.verify(token, jwtSecret, {}, (err, userData) => {
-        if (err) throw err;
+        if (err) return reject(err);
         resolve(userData);
       });
     } else {
@@ -51,7 +63,12 @@ app.get('/test', (req,res) => {
 
 app.get('/messages/:userId', async (req,res) => {
   const {userId} = req.params;
-  const userData = await getUserDataFromRequest(req);
+  let userData;
+  try {
+    userData = await getUserDataFromRequest(req);
+  } catch {
+    return res.status(401).json('Invalid or missing token');
+  }
   const ourUserId = userData.userId;
   const messages = await Message.find({
     sender:{$in:[userId,ourUserId]},
@@ -69,7 +86,7 @@ app.get('/profile', (req,res) => {
   const token = req.cookies?.token;
   if (token) {
     jwt.verify(token, jwtSecret, {}, (err, userData) => {
-      if (err) throw err;
+      if (err) return res.status(401).json('Invalid token');
       res.json(userData);
     });
   } else {
@@ -84,18 +101,20 @@ app.post('/login', async (req,res) => {
     const passOk = bcrypt.compareSync(password, foundUser.password);
     if (passOk) {
       jwt.sign({userId:foundUser._id,username}, jwtSecret, {}, (err, token) => {
-        res.cookie('token', token, {sameSite:'none', secure:true}).json({
+        res.cookie('token', token, jwtCookieOptions).json({
           id: foundUser._id,
         });
       });
     } else {
       res.status(401).json('Incorrect username or password');
     }
+  } else {
+    res.status(401).json('Incorrect username or password');
   }
 });
 
 app.post('/logout', (req,res) => {
-  res.cookie('token', '', {sameSite:'none', secure:true}).json('ok');
+  res.clearCookie('token', jwtCookieOptions).json('ok');
 });
 
 app.post('/register', async (req,res) => {
@@ -113,7 +132,7 @@ app.post('/register', async (req,res) => {
     });
     jwt.sign({userId:createdUser._id,username}, jwtSecret, {}, (err, token) => {
       if (err) throw err;
-      res.cookie('token', token, {sameSite:'none', secure:true}).status(201).json({
+      res.cookie('token', token, jwtCookieOptions).status(201).json({
         id: createdUser._id,
       });
     });
@@ -124,15 +143,35 @@ app.post('/register', async (req,res) => {
  }
 });
 
+// A production Vite build is served by the same server as REST and WebSockets.
+// Local development can still start the frontend separately.
+app.use(express.static(frontendDirectory));
 const server = http.createServer(app);
 
 const wss = new ws.WebSocketServer({server});
 wss.on('connection', (connection, req) => {
+  // Require a valid authentication cookie before accepting chat traffic.
+  const allowedOrigin = process.env.CLIENT_URL || process.env.RENDER_EXTERNAL_URL;
+  if (allowedOrigin && req.headers.origin !== allowedOrigin) {
+    connection.close(1008, 'Origin not allowed');
+    return;
+  }
+  const tokenCookie = req.headers.cookie?.split(';').map(value => value.trim())
+    .find(value => value.startsWith('token='));
+  try {
+    const {userId, username} = jwt.verify(tokenCookie?.slice(6), jwtSecret);
+    connection.userId = userId;
+    connection.username = username;
+  } catch {
+    connection.close(1008, 'Authentication required');
+    return;
+  }
+
 
   function notifyAboutOnlinePeople() {
-    [...wss.clients].forEach(client => {
+    [...wss.clients].filter(client => client.readyState === ws.OPEN && client.userId).forEach(client => {
       client.send(JSON.stringify({
-        online: [...wss.clients].map(c => ({userId:c.userId,username:c.username})),
+        online: [...wss.clients].filter(c => c.readyState === ws.OPEN && c.userId).map(c => ({userId:c.userId,username:c.username})),
       }));
     });
   }
@@ -153,23 +192,11 @@ wss.on('connection', (connection, req) => {
   connection.on('pong', () => {
     clearTimeout(connection.deathTimer);
   });
-
-  // read username and id form the cookie for this connection
-  const cookies = req.headers.cookie;
-  if (cookies) {
-    const tokenCookieString = cookies.split(';').find(str => str.startsWith('token='));
-    if (tokenCookieString) {
-      const token = tokenCookieString.split('=')[1];
-      if (token) {
-        jwt.verify(token, jwtSecret, {}, (err, userData) => {
-          if (err) throw err;
-          const {userId, username} = userData;
-          connection.userId = userId;
-          connection.username = username;
-        });
-      }
-    }
-  }
+  connection.on('close', () => {
+    clearInterval(connection.timer);
+    clearTimeout(connection.deathTimer);
+    notifyAboutOnlinePeople();
+  });
 
   connection.on('message', async (message) => {
     try {
@@ -210,7 +237,7 @@ startAfterDatabase({
   prepare: () => fs.promises.mkdir(uploadsDirectory, {recursive: true}),
   listen: () => new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(process.env.PORT || 4040, () => {
+    server.listen(process.env.PORT || 4040, '0.0.0.0', () => {
       server.removeListener('error', reject);
       console.log('Connected to MongoDB; server listening');
       resolve();

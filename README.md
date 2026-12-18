@@ -2,7 +2,7 @@
 
 A full-stack messaging application built with React, Node.js, Express, MongoDB and WebSockets. Users can exchange private messages and file attachments in real time, view online contacts and access persistent conversation history.
 
-**[Live demo](https://chic-flan-5f1b0e.netlify.app/)** — currently hosted.
+**[Previous hosted demo](https://chic-flan-5f1b0e.netlify.app/)**
 
 ## Features
 
@@ -24,7 +24,7 @@ A full-stack messaging application built with React, Node.js, Express, MongoDB a
 | Database | MongoDB, Mongoose |
 | HTTP communication | REST APIs, Axios |
 | Authentication | JWT, bcrypt, HTTP cookies |
-| Hosting | Netlify, Render, MongoDB Atlas |
+| Hosting | Render, MongoDB Atlas |
 
 ## System architecture
 
@@ -96,7 +96,7 @@ In a separate terminal, navigate to the frontend directory:
 
 ```bash
 cd frontend
-npm ci
+npm install
 ```
 
 Create a `.env` file:
@@ -123,16 +123,27 @@ The tests cover database startup ordering, message broadcasting and client-side 
 
 ## Deployment
 
-| Setting | Backend (Render) | Frontend (Netlify) |
-| --- | --- | --- |
-| Root/base directory | backend | frontend |
-| Build command | npm install | npm run build |
-| Start command | npm start | — |
-| Publish directory | — | dist |
+Deploy the React frontend, Express API and WebSocket server on one Render web service. MongoDB Atlas remains the database. The frontend build is served by Express and automatically connects to the same HTTPS origin and secure WebSocket endpoint.
 
-Configure `MONGO_URL`, `JWT_SECRET` and `CLIENT_URL` on Render. Set `VITE_API_URL` on Netlify to the backend HTTPS URL. Never commit environment secrets.
+Create a Node web service on Render connected to the `master` branch:
+
+| Setting | Value |
+| --- | --- |
+| Root directory | Leave blank (repository root) |
+| Build command | `npm --prefix backend install && npm --prefix frontend install --include=dev && npm --prefix frontend run build` |
+| Start command | `npm --prefix backend start` |
+| Health check path | `/test` |
+
+Set the following environment variables in Render:
+
+- `MONGO_URL`: your MongoDB Atlas connection string, including a database name.
+- `JWT_SECRET`: a long, randomly generated secret.
+
+Allow the Render service's outbound IP ranges in your Atlas Network Access settings. Render automatically supplies `PORT`. Leave `CLIENT_URL` and `VITE_API_URL` unset for a same-origin deployment. Do not commit secrets.
+
+After deployment, open the public Render URL to use the chat app. Visit `/test` to check that the server starts after connecting to MongoDB.
 
 ## Current limitations
 
-Attachments use server-side filesystem storage; deployments with ephemeral disks may lose files on restart or redeployment. Cross-origin authentication depends on browser cookie policies.
+Attachments use server-side filesystem storage; deployments with ephemeral disks may lose files on restart or redeployment. The single-origin Render deployment avoids cross-site cookie requirements; separate frontend deployments still depend on browser cookie policies. This is a demonstration application; do not use it for sensitive messages or files.
 
