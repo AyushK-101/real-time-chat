@@ -1,13 +1,13 @@
 # Real-Time Chat App
 
-A full-stack messaging application built with React, Node.js, Express, MongoDB and WebSockets. Users can exchange private messages and file attachments in real time, view online contacts and access persistent conversation history.
+A full-stack messaging application built with React, Node.js, Express, MongoDB and WebSockets. Users can exchange direct messages and file attachments in real time, view online contacts and access conversation history stored in MongoDB.
 
-**[Previous hosted demo](https://chic-flan-5f1b0e.netlify.app/)**
+**[Live demo](https://ayush-real-time-chat.onrender.com/)**
 
 ## Features
 
 - Real-time, one-to-one messaging over persistent WebSocket connections.
-- File sharing with live delivery to both sender and recipient.
+- Real-time file sharing with downloadable attachments.
 - User registration and login using JWT-based authentication and bcrypt password hashing.
 - Online/offline presence and contact discovery.
 - Persistent conversation history backed by MongoDB.
@@ -23,21 +23,23 @@ A full-stack messaging application built with React, Node.js, Express, MongoDB a
 | Real-time communication | WebSocket, ws |
 | Database | MongoDB, Mongoose |
 | HTTP communication | REST APIs, Axios |
-| Authentication | JWT, bcrypt, HTTP cookies |
+| Authentication | JWT, bcryptjs, HTTP-only cookies |
 | Hosting | Render, MongoDB Atlas |
 
 ## System architecture
 
 ```text
-React client A ──┐
-                 ├── HTTP / WebSocket ── Node.js + Express ── MongoDB
-React client B ──┘                              │
-                                                └── File storage
+React clients ── HTTPS / WSS ── Render web service
+                                ├── React frontend (static build)
+                                ├── Express REST API
+                                ├── WebSocket server
+                                ├── Local file storage
+                                └── MongoDB Atlas
 ```
 
 REST endpoints handle authentication, contact discovery and conversation history. WebSockets maintain persistent connections for message delivery and presence updates.
 
-When a message is sent, the server saves any attachment and persists the message in MongoDB before broadcasting it to both participants. Clients merge incoming messages with existing conversation history using the unique message ID, preventing duplicate entries and preserving live updates.
+When a message is sent, the server saves any attachment to its local storage and stores the message in MongoDB before broadcasting it to the connected sender and recipient. Clients merge incoming messages with conversation history using the unique message ID to avoid displaying duplicates.
 
 ## Repository structure
 
@@ -46,10 +48,11 @@ real-time-chat/
 ├── backend/
 │   ├── models/          # User and message schemas
 │   ├── index.js         # HTTP and WebSocket server
+│   ├── chatLifecycle.js # Server startup and message broadcasting
 │   ├── package.json
 │   └── .env.example
 ├── frontend/
-│   ├── src/             # React components and client logic
+│   ├── src/             # React components, configuration and message state
 │   ├── package.json
 │   └── .env.example
 └── README.md
@@ -86,20 +89,22 @@ CLIENT_URL=http://localhost:5173
 PORT=4040
 ```
 
+If you use MongoDB Atlas instead of a local database, set `MONGO_URL` to your Atlas connection string (including the database name), and allow your current IP address in Atlas Network Access. Keep your database credentials and JWT secret private.
+
 ```bash
 npm start
 ```
 
 ### Frontend
 
-In a separate terminal, navigate to the frontend directory:
+In a separate terminal, start from the repository root and navigate to the frontend directory:
 
 ```bash
 cd frontend
 npm install
 ```
 
-Create a `.env` file:
+Optionally create a `.env` file to override the default local backend URL:
 
 ```dotenv
 VITE_API_URL=http://localhost:4040
@@ -123,12 +128,13 @@ The tests cover database startup ordering, message broadcasting and client-side 
 
 ## Deployment
 
-Deploy the React frontend, Express API and WebSocket server on one Render web service. MongoDB Atlas remains the database. The frontend build is served by Express and automatically connects to the same HTTPS origin and secure WebSocket endpoint.
+The application is hosted on a single Render web service that runs the React frontend, Express API and WebSocket server, with MongoDB Atlas as its database. The frontend build is served by Express and automatically connects to the same HTTPS origin and secure WebSocket endpoint.
 
 Create a Node web service on Render connected to the `master` branch:
 
 | Setting | Value |
 | --- | --- |
+| Runtime | Node.js |
 | Root directory | Leave blank (repository root) |
 | Build command | `npm --prefix backend install && npm --prefix frontend install --include=dev && npm --prefix frontend run build` |
 | Start command | `npm --prefix backend start` |
@@ -138,12 +144,15 @@ Set the following environment variables in Render:
 
 - `MONGO_URL`: your MongoDB Atlas connection string, including a database name.
 - `JWT_SECRET`: a long, randomly generated secret.
+- `NODE_VERSION`: `22` (recommended).
 
 Allow the Render service's outbound IP ranges in your Atlas Network Access settings. Render automatically supplies `PORT`. Leave `CLIENT_URL` and `VITE_API_URL` unset for a same-origin deployment. Do not commit secrets.
 
-After deployment, open the public Render URL to use the chat app. Visit `/test` to check that the server starts after connecting to MongoDB.
+After deployment, open the public Render URL to use the chat app. The `/test` endpoint provides a basic server health check; startup waits for the initial MongoDB connection.
 
 ## Current limitations
 
-Attachments use server-side filesystem storage; deployments with ephemeral disks may lose files on restart or redeployment. The single-origin Render deployment avoids cross-site cookie requirements; separate frontend deployments still depend on browser cookie policies. This is a demonstration application; do not use it for sensitive messages or files.
+- Uploaded files may become unavailable when the server restarts or the app is redeployed. Text messages remain saved in MongoDB Atlas.
+- On Render’s free plan, the app may take a little longer to open after a period of inactivity.
+- This is a demonstration application, not an end-to-end encrypted messaging service. Avoid sharing sensitive messages or files.
 
